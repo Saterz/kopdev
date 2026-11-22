@@ -1,18 +1,22 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 var DefaultKOReaderCloneURL = "https://github.com/koreader/koreader.git"
 var DefaultKOReaderVersion = "latest"
 
-func cloneKOReader(koreaderCloneURL string, tag string, cloneDir string, debug bool) error {
+func cloneKOReader(ctx context.Context, koreaderCloneURL string, tag string, cloneDir string, debug bool) error {
 	parentDir := filepath.Dir(cloneDir)
 	if err := os.MkdirAll(parentDir, 0o755); err != nil {
 		return err
@@ -31,7 +35,7 @@ func cloneKOReader(koreaderCloneURL string, tag string, cloneDir string, debug b
 		cloneCommand.Stdout = os.Stdout
 	}
 
-	if err := cloneCommand.Run(); err != nil {
+	if err := runProcessGroup(ctx, cloneCommand); err != nil {
 		return fmt.Errorf("clone koreader: %w", err)
 	}
 
@@ -43,14 +47,14 @@ func cloneKOReader(koreaderCloneURL string, tag string, cloneDir string, debug b
 	return nil
 }
 
-func buildKOReader(cloneDir string, debug bool) error {
+func buildKOReader(ctx context.Context, cloneDir string, debug bool) error {
 	buildCommand := exec.Command("./kodev", "build")
 	buildCommand.Dir = cloneDir
 	if debug {
 		buildCommand.Stdout = os.Stdout
 		buildCommand.Stderr = os.Stderr
 	}
-	if err := buildCommand.Run(); err != nil {
+	if err := runProcessGroup(ctx, buildCommand); err != nil {
 		return fmt.Errorf("build: %w", err)
 	}
 	return nil
@@ -69,7 +73,7 @@ func injectUserPlugin(pluginName string, srcDir string, runDir string, excluded 
 	return nil
 }
 
-func runKOReader(runDir string, cloneDir string, kodevArgs []string) error {
+func runKOReader(ctx context.Context, runDir string, cloneDir string, kodevArgs []string) error {
 	args := []string{"run", "--no-build"}
 	args = append(args, kodevArgs...)
 	runCommand := exec.Command("./kodev", args...)
@@ -77,15 +81,84 @@ func runKOReader(runDir string, cloneDir string, kodevArgs []string) error {
 	runCommand.Dir = cloneDir
 	runCommand.Stdout = os.Stdout
 	runCommand.Stderr = os.Stderr
-	runCommand.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := runCommand.Run(); err != nil {
+	if err := runProcessGroup(ctx, runCommand); err != nil {
 		return fmt.Errorf("KOReader failed: %w", err)
 	}
 
 	return nil
 }
 
-func runRunCommand(args []string, config Config) error {
+// runProcessGroup stops descendants even if the command that launched them exits first.
+func runProcessGroup(ctx context.Context, cmd *exec.Cmd) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	pgid := cmd.Process.Pid
+	select {
+	case err := <-done:
+		return errors.Join(err, stopProcessGroup(pgid))
+	case <-ctx.Done():
+		stopErr := stopProcessGroup(pgid)
+		<-done // Reap the launcher before returning to the directory cleanup.
+		return errors.Join(ctx.Err(), stopErr)
+	}
+}
+
+func stopProcessGroup(pgid int) error {
+	for _, step := range []struct {
+		signal syscall.Signal
+		grace  time.Duration
+	}{
+		{syscall.SIGTERM, 2 * time.Second},
+		{syscall.SIGKILL, time.Second},
+	} {
+		if err := syscall.Kill(-pgid, step.signal); errors.Is(err, syscall.ESRCH) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("send %s to process group %d: %w", step.signal, pgid, err)
+		}
+
+		exited, err := waitForProcessGroup(pgid, step.grace)
+		if exited || err != nil {
+			return err
+		}
+	}
+
+	// A zombie can still be visible until its new parent reaps it. Don't
+	// wait indefinitely after sending SIGKILL.
+	return fmt.Errorf("process group %d still present after SIGKILL", pgid)
+}
+
+func waitForProcessGroup(pgid int, grace time.Duration) (bool, error) {
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		err := syscall.Kill(-pgid, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			return true, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("check process group %d: %w", pgid, err)
+		}
+		select {
+		case <-timer.C:
+			return false, nil
+		case <-ticker.C:
+		}
+	}
+}
+
+func runRunCommand(args []string, config Config) (runErr error) {
 	flags := flag.NewFlagSet("test", flag.ContinueOnError)
 
 	debug := flags.Bool("debug", false, "Run with debug enabled to troubleshoot issues")
@@ -99,11 +172,18 @@ func runRunCommand(args []string, config Config) error {
 
 	positionalArgs := flags.Args()
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	tempDir, err := os.MkdirTemp("", "kopdev-*")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tempDir)
+	defer func() {
+		if err := os.RemoveAll(tempDir); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("remove run directory %q: %w", tempDir, err))
+		}
+	}()
 
 	kopdevCacheDir, err := getKopdevCacheDir()
 	if err != nil {
@@ -112,7 +192,7 @@ func runRunCommand(args []string, config Config) error {
 
 	version := koreaderVersion
 	if *version == "latest" {
-		version, err = getLatestKOReaderReleaseTagName()
+		version, err = getLatestKOReaderReleaseTagName(ctx)
 		if err != nil {
 			return err
 		}
@@ -131,7 +211,7 @@ func runRunCommand(args []string, config Config) error {
 	switch {
 	case os.IsNotExist(err):
 		if err := cloneKOReader(
-			*koreaderCloneURL, *version, cloneDir, *debug,
+			ctx, *koreaderCloneURL, *version, cloneDir, *debug,
 		); err != nil {
 			return err
 		}
@@ -142,7 +222,11 @@ func runRunCommand(args []string, config Config) error {
 	}
 
 	// Builds the cloned KOReader instance
-	if err := buildKOReader(cloneDir, *debug); err != nil {
+	if err := buildKOReader(ctx, cloneDir, *debug); err != nil {
+		return err
+	}
+
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 
@@ -151,7 +235,7 @@ func runRunCommand(args []string, config Config) error {
 		return err
 	}
 
-	if err := runKOReader(runDir, cloneDir, positionalArgs); err != nil {
+	if err := runKOReader(ctx, runDir, cloneDir, positionalArgs); err != nil {
 		return fmt.Errorf("run: %w", err)
 	}
 

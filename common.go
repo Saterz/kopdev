@@ -107,8 +107,8 @@ func matchesExclude(path string, exclude []string) (bool, error) {
 	return false, nil
 }
 
-func getLatestKOReaderReleaseTagName() (*string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func getLatestKOReaderReleaseTagName(ctx context.Context) (*string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	client, err := github.NewClient()
