@@ -60,8 +60,12 @@ func buildKOReader(ctx context.Context, cloneDir string, debug bool) error {
 	return nil
 }
 
+func emulatorPluginDir(runDir, pluginName string) string {
+	return filepath.Join(runDir, "plugins", pluginName+".koplugin")
+}
+
 func injectUserPlugin(pluginName string, srcDir string, runDir string, excluded []string) error {
-	userPluginDir := filepath.Join(runDir, "plugins", pluginName+".koplugin")
+	userPluginDir := emulatorPluginDir(runDir, pluginName)
 	if err := os.MkdirAll(userPluginDir, 0o755); err != nil {
 		return err
 	}
@@ -107,7 +111,10 @@ func runProcessGroup(ctx context.Context, cmd *exec.Cmd) error {
 	case <-ctx.Done():
 		stopErr := stopProcessGroup(pgid)
 		<-done // Reap the launcher before returning to the directory cleanup.
-		return errors.Join(ctx.Err(), stopErr)
+		if stopErr != nil {
+			return stopErr
+		}
+		return ctx.Err()
 	}
 }
 
@@ -159,14 +166,20 @@ func waitForProcessGroup(pgid int, grace time.Duration) (bool, error) {
 }
 
 func runRunCommand(args []string, config Config) (runErr error) {
-	flags := flag.NewFlagSet("test", flag.ContinueOnError)
+	flags := flag.NewFlagSet("run", flag.ContinueOnError)
+	setUsage(flags, "kopdev run [options] [-- kodev arguments...]",
+		"Run the plugin in the KOReader emulator.", "", "  kopdev run --watch")
 
 	debug := flags.Bool("debug", false, "Run with debug enabled to troubleshoot issues")
+	watch := flags.Bool("watch", false, "Reload the plugin and restart KOReader when source files change")
 
 	koreaderCloneURL := flags.String("koreader-clone-url", DefaultKOReaderCloneURL, "KOReader's clone URL")
 	koreaderVersion := flags.String("koreader-version", DefaultKOReaderVersion, "KOReader's version")
 
 	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 
@@ -228,6 +241,16 @@ func runRunCommand(args []string, config Config) (runErr error) {
 
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+
+	if *watch {
+		if err := runWatchingPlugin(ctx, runDir, cloneDir, positionalArgs, config); err != nil {
+			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+				return nil
+			}
+			return fmt.Errorf("run: %w", err)
+		}
+		return nil
 	}
 
 	// Injects the user's plugin which will be tested

@@ -129,47 +129,42 @@ func getLatestKOReaderReleaseTagName(ctx context.Context) (*string, error) {
 	return &tagName, nil
 }
 
-// Copies the plugin source files, which aren't part of the given exclusion array, from a directory to another
-func copyFilteredFiles(sourceDir string, outputDir string, exclude []string) error {
-	// The comments are here to remind me how this function works because I always forget
-	// copyFilteredFiles("/src", "/mnt/plugin-copy", []string{})
-	if err := filepath.WalkDir(sourceDir, func(path string, entry fs.DirEntry, walkErr error) error {
-		// func("/src/main.lua", entry, nil)
+// walkFilteredFiles visits non-directory entries and skips excluded subtrees.
+func walkFilteredFiles(sourceDir string, exclude []string, visit func(path, relativePath string, entry fs.DirEntry) error) error {
+	return filepath.WalkDir(sourceDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 
-		relativePath, err := filepath.Rel(sourceDir, path) // relativePath = "main.lua"
+		relativePath, err := filepath.Rel(sourceDir, path)
 		if err != nil {
-			return fmt.Errorf(
-				"calculate relative path for %q: %w",
-				path,
-				err,
-			)
+			return fmt.Errorf("calculate relative path for %q: %w", path, err)
 		}
 
 		excluded, err := matchesExclude(relativePath, exclude)
 		if err != nil {
 			return err
 		}
-
-		if excluded {
-			if entry.IsDir() {
+		if entry.IsDir() {
+			if excluded {
 				return filepath.SkipDir
 			}
-
 			return nil
 		}
-
-		if entry.IsDir() {
+		if excluded {
 			return nil
 		}
+		return visit(path, relativePath, entry)
+	})
+}
 
+func copyFilteredFiles(sourceDir string, outputDir string, exclude []string) error {
+	return walkFilteredFiles(sourceDir, exclude, func(path, relativePath string, entry fs.DirEntry) error {
 		if isSymlink(entry) {
 			return fmt.Errorf("symbolic links are not supported: %q", path)
 		}
 
-		destinationPath := filepath.Join(outputDir, relativePath) // destinationPath = "/mnt/plugin-copy/main.lua"
+		destinationPath := filepath.Join(outputDir, relativePath)
 
 		if err := os.MkdirAll(filepath.Dir(destinationPath), 0o755); err != nil {
 			return err
@@ -198,11 +193,6 @@ func copyFilteredFiles(sourceDir string, outputDir string, exclude []string) err
 			return err
 		}
 
-		err = source.Close()
-
-		return err
-	}); err != nil {
-		return err
-	}
-	return nil
+		return source.Close()
+	})
 }
