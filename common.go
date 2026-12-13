@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -8,7 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
+
+	"github.com/google/go-github/v93/github"
 )
 
 func commandError(err error, output []byte) error {
@@ -36,6 +40,15 @@ func setUsage(flags *flag.FlagSet, usage, description, arguments, examples strin
 	}
 }
 
+func getKopdevCacheDir() (*string, error) {
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	kopdevCacheDir := filepath.Join(cacheDir, "kopdev")
+	return &kopdevCacheDir, nil
+}
+
 func upperFirst(value string) string {
 	characters := []rune(value)
 	if len(characters) > 0 {
@@ -50,6 +63,15 @@ func lowerFirst(value string) string {
 		characters[0] = unicode.ToLower(characters[0])
 	}
 	return string(characters)
+}
+
+func safeFilename(value string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || r == '.' {
+			return r
+		}
+		return '_'
+	}, value)
 }
 
 func shellQuote(value string) string {
@@ -85,47 +107,64 @@ func matchesExclude(path string, exclude []string) (bool, error) {
 	return false, nil
 }
 
-// Copies the plugin source files, which aren't part of the given exclusion array, from a directory to another
-func copyFilteredFiles(sourceDir string, outputDir string, exclude []string) error {
-	// The comments are here to remind me how this function works because I always forget
-	// copyFilteredFiles("/src", "/mnt/plugin-copy", []string{})
-	if err := filepath.WalkDir(sourceDir, func(path string, entry fs.DirEntry, walkErr error) error {
-		// func("/src/main.lua", entry, nil)
+func getLatestKOReaderReleaseTagName(ctx context.Context) (*string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	client, err := github.NewClient()
+	if err != nil {
+		return nil, err
+	}
+
+	release, _, err := client.Repositories.GetLatestRelease(ctx, "koreader", "koreader")
+	if err != nil {
+		return nil, fmt.Errorf("get latest KOReader release: %w", err)
+	}
+
+	tagName := release.GetTagName()
+	if tagName == "" {
+		return nil, fmt.Errorf("latest KOReader release has no tag")
+	}
+
+	return &tagName, nil
+}
+
+// walkFilteredFiles visits non-directory entries and skips excluded subtrees.
+func walkFilteredFiles(sourceDir string, exclude []string, visit func(path, relativePath string, entry fs.DirEntry) error) error {
+	return filepath.WalkDir(sourceDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 
-		relativePath, err := filepath.Rel(sourceDir, path) // relativePath = "main.lua"
+		relativePath, err := filepath.Rel(sourceDir, path)
 		if err != nil {
-			return fmt.Errorf(
-				"calculate relative path for %q: %w",
-				path,
-				err,
-			)
+			return fmt.Errorf("calculate relative path for %q: %w", path, err)
 		}
 
 		excluded, err := matchesExclude(relativePath, exclude)
 		if err != nil {
 			return err
 		}
-
-		if excluded {
-			if entry.IsDir() {
+		if entry.IsDir() {
+			if excluded {
 				return filepath.SkipDir
 			}
-
 			return nil
 		}
-
-		if entry.IsDir() {
+		if excluded {
 			return nil
 		}
+		return visit(path, relativePath, entry)
+	})
+}
 
+func copyFilteredFiles(sourceDir string, outputDir string, exclude []string) error {
+	return walkFilteredFiles(sourceDir, exclude, func(path, relativePath string, entry fs.DirEntry) error {
 		if isSymlink(entry) {
 			return fmt.Errorf("symbolic links are not supported: %q", path)
 		}
 
-		destinationPath := filepath.Join(outputDir, relativePath) // destinationPath = "/mnt/plugin-copy/main.lua"
+		destinationPath := filepath.Join(outputDir, relativePath)
 
 		if err := os.MkdirAll(filepath.Dir(destinationPath), 0o755); err != nil {
 			return err
@@ -154,11 +193,6 @@ func copyFilteredFiles(sourceDir string, outputDir string, exclude []string) err
 			return err
 		}
 
-		err = source.Close()
-
-		return err
-	}); err != nil {
-		return err
-	}
-	return nil
+		return source.Close()
+	})
 }

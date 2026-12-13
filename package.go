@@ -37,43 +37,12 @@ func createPluginZip(pluginName string, sourceDir string, outputDir string, excl
 
 	zipWriter := zip.NewWriter(outputFile)
 
-	if err := filepath.WalkDir(sourceDir, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	if err := walkFilteredFiles(sourceDir, exclude, func(path, relativePath string, entry fs.DirEntry) error {
+		absolutePath, err := filepath.Abs(path)
+		if err != nil {
+			return fmt.Errorf("resolve path %q: %w", path, err)
 		}
-
-		absolutePath, absolutePathErr := filepath.Abs(path)
-		if absolutePathErr != nil {
-			return fmt.Errorf("resolve path %q: %w", path, absolutePathErr)
-		}
-
 		if absolutePath == absoluteOutputPath {
-			return nil
-		}
-
-		relativePath, err := filepath.Rel(sourceDir, path)
-		if err != nil {
-			return fmt.Errorf(
-				"calculate relative path for %q: %w",
-				path,
-				err,
-			)
-		}
-
-		excluded, err := matchesExclude(relativePath, exclude)
-		if err != nil {
-			return err
-		}
-
-		if excluded {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-
-			return nil
-		}
-
-		if entry.IsDir() {
 			return nil
 		}
 

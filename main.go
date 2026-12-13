@@ -97,6 +97,8 @@ func run(args []string) error {
 		return runWithConfig(args[1:], runPackage)
 	case "deploy":
 		return runWithConfig(args[1:], runDeploy)
+	case "run":
+		return runWithConfig(args[1:], runRunCommand)
 	case "config":
 		return runConfig(args[1:])
 	case "version", "--version", "-v":
@@ -125,6 +127,8 @@ func runHelp(args []string) error {
 			return runPackage([]string{"--help"}, defaultConfig())
 		case "deploy":
 			return runDeploy([]string{"--help"}, defaultConfig())
+		case "run":
+			return runRunCommand([]string{"--help"}, defaultConfig())
 		case "config":
 			return runConfig([]string{"--help"})
 		default:
@@ -138,6 +142,7 @@ func runHelp(args []string) error {
 		"\tinit         create a KOReader plugin project from a template\n" +
 		"\tpackage      package a KOReader plugin into a ZIP file\n" +
 		"\tdeploy       deploy the plugin to a remote device\n" +
+		"\trun          run the plugin in the KOReader emulator\n" +
 		"\tconfig       manage user-wide configuration\n" +
 		"\tversion      print the kopdev version\n\n" +
 		"Use \"kopdev help <command>\" for more information about a command.")
