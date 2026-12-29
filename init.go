@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 //go:embed all:templates
@@ -45,7 +46,90 @@ func validateProjectName(projectName string) error {
 		return errors.New("the project name must be a valid Lua identifier: start with a letter or underscore and use only letters, digits, and underscores")
 	}
 
+	if len(splitNameWords(projectName)) == 0 {
+		return errors.New("the project name must contain at least one letter or digit")
+	}
+
 	return nil
+}
+
+// projectNamePlaceholders returns the placeholder replacement pairs used by the
+// project templates. The placeholders are valid Lua identifiers, so they can be
+// used both as identifiers and inside strings.
+func projectNamePlaceholders(projectName string) []string {
+	words := splitNameWords(projectName)
+
+	return []string{
+		"__PROJECT_NAME_PASCAL__", pascalCase(words),
+		"__PROJECT_NAME_SNAKE__", snakeCase(words),
+		"__PROJECT_NAME_TITLE__", titleCase(words),
+		"__PROJECT_NAME__", projectName,
+	}
+}
+
+// splitNameWords splits a project name such as "my_plugin" or "HTTPServer" into
+// lowercase words: ["my", "plugin"], ["http", "server"].
+func splitNameWords(name string) []string {
+	runes := []rune(name)
+
+	var words []string
+	var word []rune
+
+	flush := func() {
+		if len(word) > 0 {
+			words = append(words, strings.ToLower(string(word)))
+			word = word[:0]
+		}
+	}
+
+	for i, r := range runes {
+		if r == '_' {
+			flush()
+			continue
+		}
+
+		if len(word) > 0 && unicode.IsUpper(r) {
+			previous := runes[i-1]
+			nextIsLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
+			if unicode.IsLower(previous) || unicode.IsDigit(previous) || (unicode.IsUpper(previous) && nextIsLower) {
+				flush()
+			}
+		}
+
+		word = append(word, r)
+	}
+	flush()
+
+	return words
+}
+
+func pascalCase(words []string) string {
+	var result strings.Builder
+	for _, word := range words {
+		result.WriteString(capitalizeWord(word))
+	}
+	return result.String()
+}
+
+func snakeCase(words []string) string {
+	return strings.Join(words, "_")
+}
+
+func titleCase(words []string) string {
+	capitalized := make([]string, len(words))
+	for i, word := range words {
+		capitalized[i] = capitalizeWord(word)
+	}
+	return strings.Join(capitalized, " ")
+}
+
+func capitalizeWord(word string) string {
+	runes := []rune(word)
+	if len(runes) == 0 {
+		return word
+	}
+	runes[0] = unicode.ToUpper(runes[0])
+	return string(runes)
 }
 
 // prepareProjectDir checks that projectDir is safe to initialize and creates it if
@@ -79,10 +163,7 @@ func prepareProjectDir(projectDir string, force bool) (bool, error) {
 }
 
 func copyTemplate(projectDir string, templateRoot fs.FS, projectName string) error {
-	replacer := strings.NewReplacer(
-		"TEMP_PLUGIN_NAME_UPPER", upperFirst(projectName),
-		"TEMP_PLUGIN_NAME_LOWER", lowerFirst(projectName),
-	)
+	replacer := strings.NewReplacer(projectNamePlaceholders(projectName)...)
 
 	return fs.WalkDir(templateRoot, ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {

@@ -1,5 +1,6 @@
 local _ = require("gettext")
 return {
-    fullname = _("TEMP_PLUGIN_NAME_UPPER"),
-    description = _([[This is a template plugin.]]),
+    fullname = _("__PROJECT_NAME_TITLE__"),
+    description = _([[TODO: describe what __PROJECT_NAME_TITLE__ does.]]),
+    version = "0.1.0",
 }

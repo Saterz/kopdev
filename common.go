@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
 )
 
 func commandError(err error, output []byte) error {
@@ -34,22 +33,6 @@ func setUsage(flags *flag.FlagSet, usage, description, arguments, examples strin
 			fmt.Fprintf(flags.Output(), "\nExamples:\n%s\n", examples)
 		}
 	}
-}
-
-func upperFirst(value string) string {
-	characters := []rune(value)
-	if len(characters) > 0 {
-		characters[0] = unicode.ToUpper(characters[0])
-	}
-	return string(characters)
-}
-
-func lowerFirst(value string) string {
-	characters := []rune(value)
-	if len(characters) > 0 {
-		characters[0] = unicode.ToLower(characters[0])
-	}
-	return string(characters)
 }
 
 func shellQuote(value string) string {
