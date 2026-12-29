@@ -11,13 +11,8 @@ import (
 )
 
 type projectConfig struct {
-	Plugin  PluginConfig        `mapstructure:"plugin"`
-	Package PackageConfig       `mapstructure:"package"`
-	Deploy  projectDeployConfig `mapstructure:"deploy"`
-}
-
-type projectDeployConfig struct {
-	Exclude []string `mapstructure:"exclude"`
+	Plugin  PluginConfig  `mapstructure:"plugin"`
+	Package PackageConfig `mapstructure:"package"`
 }
 
 type userConfig struct {
@@ -120,7 +115,6 @@ func loadConfig(path string) (Config, error) {
 			DefaultTransport: user.Deploy.DefaultTransport,
 			USB:              user.Deploy.USB,
 			SSH:              user.Deploy.SSH,
-			Exclude:          project.Deploy.Exclude,
 		},
 	}, nil
 }

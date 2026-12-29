@@ -1,15 +1,9 @@
 [plugin]
-name="TEMP_PLUGIN_NAME_LOWER"
-source_dir="src"
+name = "TEMP_PLUGIN_NAME_LOWER"
+source_dir = "src"
 version = "0.1.0"
+include = []
+exclude = []
 
 [package]
-output_dir="dist"
-exclude=[
-    ".git",
-    "dist",
-    "kopdev.toml"
-]
-
-[deploy]
-exclude=[]
+output_dir = "dist"

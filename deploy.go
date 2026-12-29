@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-func deployUSB(pluginName string, sourceDir string, KOReaderDir string, exclude []string) error {
+func deployUSB(pluginName string, sourceDir string, KOReaderDir string, include []string, exclude []string) error {
 	sourceDir = filepath.Clean(sourceDir)
 	KOReaderDir = filepath.Clean(KOReaderDir)
 
@@ -30,7 +30,7 @@ func deployUSB(pluginName string, sourceDir string, KOReaderDir string, exclude 
 	}
 	defer os.RemoveAll(tempOutputDir)
 
-	if err := copyFilteredFiles(sourceDir, tempOutputDir, exclude); err != nil {
+	if err := copyFilteredFiles(sourceDir, tempOutputDir, include, exclude); err != nil {
 		return fmt.Errorf("deploy plugin: %w", err)
 	}
 
@@ -45,14 +45,14 @@ func deployUSB(pluginName string, sourceDir string, KOReaderDir string, exclude 
 	return nil
 }
 
-func deploySSH(SSHTarget string, pluginName string, sourceDir string, KOReaderDir string, exclude []string) error {
+func deploySSH(SSHTarget string, pluginName string, sourceDir string, KOReaderDir string, include []string, exclude []string) error {
 	stagingDir, err := os.MkdirTemp("", "kopdev-deploy-*")
 	if err != nil {
 		return fmt.Errorf("create deploy staging directory: %w", err)
 	}
 	defer os.RemoveAll(stagingDir)
 
-	if err := copyFilteredFiles(sourceDir, stagingDir, exclude); err != nil {
+	if err := copyFilteredFiles(sourceDir, stagingDir, include, exclude); err != nil {
 		return fmt.Errorf("prepare deployment: %w", err)
 	}
 
@@ -145,12 +145,12 @@ func runDeploy(args []string, config Config) error {
 	var err error
 	switch *transport {
 	case "usb":
-		err = deployUSB(pluginName, pluginDir, *koreaderDir, config.Deploy.Exclude)
+		err = deployUSB(pluginName, pluginDir, *koreaderDir, config.Plugin.Include, config.Plugin.Exclude)
 	case "ssh":
 		if *target == "" {
 			return fmt.Errorf("SSH target is required; set deploy.ssh.target or use --target")
 		}
-		err = deploySSH(*target, pluginName, pluginDir, *koreaderDir, config.Deploy.Exclude)
+		err = deploySSH(*target, pluginName, pluginDir, *koreaderDir, config.Plugin.Include, config.Plugin.Exclude)
 	}
 	if err != nil {
 		return err
