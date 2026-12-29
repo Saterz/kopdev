@@ -15,21 +15,21 @@ type Config struct {
 }
 
 type PluginConfig struct {
-	Name      string `mapstructure:"name"`
-	SourceDir string `mapstructure:"source_dir"`
-	Version   string `mapstructure:"version"`
+	Name      string   `mapstructure:"name"`
+	SourceDir string   `mapstructure:"source_dir"`
+	Version   string   `mapstructure:"version"`
+	Include   []string `mapstructure:"include"`
+	Exclude   []string `mapstructure:"exclude"`
 }
 
 type PackageConfig struct {
-	OutputDir string   `mapstructure:"output_dir"`
-	Exclude   []string `mapstructure:"exclude"`
+	OutputDir string `mapstructure:"output_dir"`
 }
 
 type DeployConfig struct {
 	DefaultTransport string
 	USB              USBDeployConfig
 	SSH              SSHDeployConfig
-	Exclude          []string
 }
 
 type USBDeployConfig struct {
