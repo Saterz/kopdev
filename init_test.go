@@ -27,6 +27,72 @@ func requireGit(t *testing.T) {
 	}
 }
 
+func assertNoPlaceholders(t *testing.T, dir string) {
+	t.Helper()
+
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(contents), "__PROJECT_NAME") {
+			t.Errorf("%s still contains a template placeholder", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %q: %v", dir, err)
+	}
+}
+
+func TestProjectNamePlaceholders(t *testing.T) {
+	tests := []struct {
+		name   string
+		pascal string
+		snake  string
+		title  string
+	}{
+		{name: "my_plugin", pascal: "MyPlugin", snake: "my_plugin", title: "My Plugin"},
+		{name: "MyPlugin", pascal: "MyPlugin", snake: "my_plugin", title: "My Plugin"},
+		{name: "myPlugin", pascal: "MyPlugin", snake: "my_plugin", title: "My Plugin"},
+		{name: "HTTPServer", pascal: "HttpServer", snake: "http_server", title: "Http Server"},
+		{name: "_private", pascal: "Private", snake: "private", title: "Private"},
+		{name: "plugin2", pascal: "Plugin2", snake: "plugin2", title: "Plugin2"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			placeholders := projectNamePlaceholders(test.name)
+			values := make(map[string]string, len(placeholders)/2)
+			for i := 0; i < len(placeholders); i += 2 {
+				values[placeholders[i]] = placeholders[i+1]
+			}
+
+			want := map[string]string{
+				"__PROJECT_NAME__":        test.name,
+				"__PROJECT_NAME_PASCAL__": test.pascal,
+				"__PROJECT_NAME_SNAKE__":  test.snake,
+				"__PROJECT_NAME_TITLE__":  test.title,
+			}
+			for placeholder, expected := range want {
+				if values[placeholder] != expected {
+					t.Errorf("%s = %q, want %q", placeholder, values[placeholder], expected)
+				}
+			}
+		})
+	}
+}
+
 func TestValidateProjectName(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -39,6 +105,7 @@ func TestValidateProjectName(t *testing.T) {
 		{name: "empty", projectName: "", wantErr: "required"},
 		{name: "hyphen", projectName: "my-plugin", wantErr: "valid Lua identifier"},
 		{name: "leading digit", projectName: "1plugin", wantErr: "valid Lua identifier"},
+		{name: "underscores only", projectName: "__", wantErr: "letter or digit"},
 		{name: "koplugin suffix", projectName: "my_plugin.koplugin", wantErr: ".koplugin"},
 	}
 
@@ -69,23 +136,43 @@ func TestRunInitCreatesPluginProject(t *testing.T) {
 
 	projectDir := filepath.Join(parentDir, "MyPlugin.koplugin")
 
-	for _, path := range []string{"kopdev.toml", ".gitignore", "src/main.lua", "src/_meta.lua"} {
+	for _, path := range []string{"kopdev.toml", ".gitignore", ".editorconfig", ".luacheckrc", "README.md", "src/main.lua", "src/_meta.lua"} {
 		if _, err := os.Stat(filepath.Join(projectDir, path)); err != nil {
 			t.Errorf("expected template file %q: %v", path, err)
 		}
 	}
 
+	assertNoPlaceholders(t, projectDir)
+
 	mainLua := readProjectFile(t, filepath.Join(projectDir, "src", "main.lua"))
-	if strings.Contains(mainLua, "TEMP_PLUGIN_NAME") {
-		t.Errorf("src/main.lua still contains template placeholders")
+	if !strings.Contains(mainLua, "local MyPlugin = WidgetContainer:extend") {
+		t.Errorf("src/main.lua does not use the PascalCase project name for the plugin class")
 	}
-	if !strings.Contains(mainLua, "MyPlugin") {
-		t.Errorf("src/main.lua does not contain the upper-case project name")
+	if !strings.Contains(mainLua, `name = "MyPlugin"`) {
+		t.Errorf("src/main.lua does not use the exact project name for the plugin name")
+	}
+	if !strings.Contains(mainLua, `Dispatcher:registerAction("my_plugin_action"`) {
+		t.Errorf("src/main.lua does not use the snake_case project name for the dispatcher action")
+	}
+
+	metaLua := readProjectFile(t, filepath.Join(projectDir, "src", "_meta.lua"))
+	if !strings.Contains(metaLua, `fullname = _("My Plugin")`) {
+		t.Errorf("src/_meta.lua does not use the title-case project name")
+	}
+	if !strings.Contains(metaLua, `version = "0.1.0"`) {
+		t.Errorf("src/_meta.lua does not define a version")
 	}
 
 	config := readProjectFile(t, filepath.Join(projectDir, "kopdev.toml"))
-	if !strings.Contains(config, `name="myPlugin"`) {
-		t.Errorf("kopdev.toml does not contain the lower-case project name:\n%s", config)
+	if !strings.Contains(config, `name = "MyPlugin"`) {
+		t.Errorf("kopdev.toml does not use the exact project name as plugin name:\n%s", config)
+	}
+
+	readme := readProjectFile(t, filepath.Join(projectDir, "README.md"))
+	for _, want := range []string{"# My Plugin", "MyPlugin.koplugin"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md does not contain %q", want)
+		}
 	}
 
 	if _, err := os.Stat(filepath.Join(projectDir, ".git")); err != nil {
@@ -102,11 +189,24 @@ func TestRunInitCreatesPatchProject(t *testing.T) {
 	}
 
 	projectDir := filepath.Join(parentDir, "MyPatch.patches")
-	if _, err := os.Stat(filepath.Join(projectDir, "2-user-patch.lua")); err != nil {
+	patchPath := filepath.Join(projectDir, "2-user-patch.lua")
+	if _, err := os.Stat(patchPath); err != nil {
 		t.Errorf("expected patch template file: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(projectDir, "src")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("patch project should not contain plugin template files")
+	}
+
+	assertNoPlaceholders(t, projectDir)
+
+	patch := readProjectFile(t, patchPath)
+	if !strings.Contains(patch, "My Patch") {
+		t.Errorf("patch template does not contain the project name")
+	}
+	for _, want := range []string{"early_once", "before exit", "registerPatchPluginFunc"} {
+		if !strings.Contains(patch, want) {
+			t.Errorf("patch template does not mention %q", want)
+		}
 	}
 }
 
@@ -154,7 +254,7 @@ func TestRunInitForceOverwritesExistingProject(t *testing.T) {
 	}
 
 	mainLua := readProjectFile(t, mainLuaPath)
-	if strings.Contains(mainLua, "old contents") || !strings.Contains(mainLua, "my_plugin") {
+	if strings.Contains(mainLua, "old contents") || !strings.Contains(mainLua, "local MyPlugin = WidgetContainer:extend") {
 		t.Errorf("src/main.lua was not overwritten by --force")
 	}
 }
