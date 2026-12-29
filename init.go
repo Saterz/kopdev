@@ -16,7 +16,12 @@ import (
 //go:embed all:templates
 var templateFiles embed.FS
 
-var projectNamePattern = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]*$")
+var projectNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+var projectDirSuffixes = map[string]string{
+	"plugin": ".koplugin",
+	"patch":  ".patches",
+}
 
 func runGit(directory string, args ...string) error {
 	command := exec.Command("git", append([]string{"-C", directory}, args...)...)
@@ -27,77 +32,64 @@ func runGit(directory string, args ...string) error {
 	return nil
 }
 
-func runInit(args []string) error {
-	flags := flag.NewFlagSet("init", flag.ContinueOnError)
-
-	setUsage(
-		flags,
-		"kopdev init [options] <plugin-name> [plugin-directory]",
-		"Create a new KOReader plugin project.",
-		"\tplugin-name       Name of the plugin without the .koplugin suffix.\n\tplugin-directory  Parent directory for the project. Defaults to \".\".",
-		"\tkopdev init my-awesome-plugin\n\tkopdev init --project plugin my_awesome_plugin ./plugins",
-	)
-
-	project := flags.String("project", "plugin", "template project: plugin or patch")
-
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
+func validateProjectName(projectName string) error {
+	if projectName == "" {
+		return errors.New("the project name is required")
 	}
 
-	switch *project {
-	case "plugin", "patch":
-	default:
-		return fmt.Errorf("unknown template level %q: expected plugin or patch", *project)
+	if strings.HasSuffix(projectName, ".koplugin") {
+		return errors.New(`the project name cannot end with ".koplugin"`)
 	}
-
-	positionalArgs := flags.Args()
-
-	if len(positionalArgs) < 1 || len(positionalArgs) > 2 {
-		return errors.New("usage: kopdev init [options] <plugin-name> [plugin-directory]")
-	}
-
-	projectName := positionalArgs[0]
-	projectDir := "."
 
 	if !projectNamePattern.MatchString(projectName) {
-		return errors.New("project name must start with a letter or underscore and contain only letters, digits, and underscores")
+		return errors.New("the project name must be a valid Lua identifier: start with a letter or underscore and use only letters, digits, and underscores")
 	}
 
-	if len(positionalArgs) == 2 {
-		projectDir = positionalArgs[1]
-	}
+	return nil
+}
 
-	if err := validatePluginName(projectName); err != nil {
-		return fmt.Errorf("init: %w", err)
+// prepareProjectDir checks that projectDir is safe to initialize and creates it if
+// necessary. It reports whether the directory already existed before the call.
+func prepareProjectDir(projectDir string, force bool) (bool, error) {
+	info, err := os.Stat(projectDir)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(projectDir, 0o755); err != nil {
+			return false, fmt.Errorf("create project directory: %w", err)
+		}
+		return false, nil
 	}
-
-	switch *project {
-	case "plugin":
-		projectDir = filepath.Join(projectDir, projectName+".koplugin")
-	case "patch":
-		projectDir = filepath.Join(projectDir, projectName+".patches")
-	}
-
-	templateRoot, err := fs.Sub(templateFiles, "templates/"+*project)
 	if err != nil {
-		return fmt.Errorf("load %s template: %w", *project, err)
+		return false, fmt.Errorf("inspect project directory %q: %w", projectDir, err)
 	}
 
-	if err := os.MkdirAll(projectDir, 0o755); err != nil {
-		return fmt.Errorf("creating project directory: %w", err)
+	if !info.IsDir() {
+		return false, fmt.Errorf("project path %q already exists and is not a directory", projectDir)
 	}
 
-	if err := fs.WalkDir(templateRoot, ".", func(path string, entry fs.DirEntry, walkErr error) error {
+	entries, err := os.ReadDir(projectDir)
+	if err != nil {
+		return false, fmt.Errorf("read project directory %q: %w", projectDir, err)
+	}
+
+	if len(entries) > 0 && !force {
+		return false, fmt.Errorf("project directory %q is not empty; use --force to overwrite existing files", projectDir)
+	}
+
+	return true, nil
+}
+
+func copyTemplate(projectDir string, templateRoot fs.FS, projectName string) error {
+	replacer := strings.NewReplacer(
+		"TEMP_PLUGIN_NAME_UPPER", upperFirst(projectName),
+		"TEMP_PLUGIN_NAME_LOWER", lowerFirst(projectName),
+	)
+
+	return fs.WalkDir(templateRoot, ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 
-		path = filepath.FromSlash(path)
-
-		destination := filepath.Join(projectDir, path)
+		destination := filepath.Join(projectDir, filepath.FromSlash(path))
 
 		if entry.IsDir() {
 			return os.MkdirAll(destination, 0o755)
@@ -108,26 +100,96 @@ func runInit(args []string) error {
 			return fmt.Errorf("read template file %q: %w", path, err)
 		}
 
-		replacer := strings.NewReplacer(
-			"TEMP_PLUGIN_NAME_UPPER", upperFirst(projectName),
-			"TEMP_PLUGIN_NAME_LOWER", lowerFirst(projectName),
-		)
-
 		contents = []byte(replacer.Replace(string(contents)))
 
 		if err := os.WriteFile(destination, contents, 0o644); err != nil {
-			return fmt.Errorf("write plugin file %q: %w", path, err)
+			return fmt.Errorf("write project file %q: %w", destination, err)
 		}
 
 		return nil
-	}); err != nil {
-		return fmt.Errorf("copy %s template: %w", *project, err)
+	})
+}
+
+// initProject populates projectDir from a template and initializes a Git repository
+// there. If initProject created projectDir, it removes it again when it fails.
+func initProject(projectDir string, templateRoot fs.FS, projectName string, force bool) (err error) {
+	dirExisted, err := prepareProjectDir(projectDir, force)
+	if err != nil {
+		return err
+	}
+
+	if !dirExisted {
+		defer func() {
+			if err != nil {
+				os.RemoveAll(projectDir)
+			}
+		}()
+	}
+
+	if err := copyTemplate(projectDir, templateRoot, projectName); err != nil {
+		return fmt.Errorf("copy template: %w", err)
 	}
 
 	if err := runGit(projectDir, "init", "--initial-branch=main"); err != nil {
 		return fmt.Errorf("initialize Git repository: %w", err)
 	}
 
-	fmt.Printf("Created plugin %q in %s\n", projectName, projectDir)
+	return nil
+}
+
+func runInit(args []string) error {
+	flags := flag.NewFlagSet("init", flag.ContinueOnError)
+
+	setUsage(
+		flags,
+		"kopdev init [options] <plugin-name> [plugin-directory]",
+		"Create a new KOReader plugin project.",
+		"\tplugin-name       Name of the plugin without the .koplugin suffix. Must be a valid Lua identifier.\n\tplugin-directory  Parent directory for the project. Defaults to \".\".",
+		"\tkopdev init my_awesome_plugin\n\tkopdev init --project plugin my_awesome_plugin ./plugins",
+	)
+
+	project := flags.String("project", "plugin", "project template to use: plugin or patch")
+	force := flags.Bool("force", false, "overwrite existing files in the project directory")
+
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+
+	dirSuffix, ok := projectDirSuffixes[*project]
+	if !ok {
+		return fmt.Errorf("unknown template %q: expected plugin or patch", *project)
+	}
+
+	positionalArgs := flags.Args()
+
+	if len(positionalArgs) < 1 || len(positionalArgs) > 2 {
+		return errors.New("usage: kopdev init [options] <plugin-name> [plugin-directory]")
+	}
+
+	projectName := positionalArgs[0]
+
+	if err := validateProjectName(projectName); err != nil {
+		return err
+	}
+
+	projectDir := "."
+	if len(positionalArgs) == 2 {
+		projectDir = positionalArgs[1]
+	}
+	projectDir = filepath.Join(projectDir, projectName+dirSuffix)
+
+	templateRoot, err := fs.Sub(templateFiles, "templates/"+*project)
+	if err != nil {
+		return fmt.Errorf("load %s template: %w", *project, err)
+	}
+
+	if err := initProject(projectDir, templateRoot, projectName, *force); err != nil {
+		return err
+	}
+
+	fmt.Printf("Created %s %q in %s\n", *project, projectName, projectDir)
 	return nil
 }
