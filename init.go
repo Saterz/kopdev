@@ -260,7 +260,7 @@ func runInit(args []string) error {
 	if len(positionalArgs) == 2 {
 		projectDir = positionalArgs[1]
 	}
-	projectDir = filepath.Join(projectDir, projectName+dirSuffix)
+	projectDir = filepath.Join(projectDir, strings.ToLower(projectName+dirSuffix))
 
 	templateRoot, err := fs.Sub(templateFiles, "templates/"+*project)
 	if err != nil {
