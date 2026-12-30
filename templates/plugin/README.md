@@ -1,4 +1,4 @@
-# __PROJECT_NAME_TITLE__
+# __PROJECT_NAME__
 
 A KOReader plugin.
 

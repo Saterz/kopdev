@@ -62,7 +62,6 @@ func projectNamePlaceholders(projectName string) []string {
 	return []string{
 		"__PROJECT_NAME_PASCAL__", pascalCase(words),
 		"__PROJECT_NAME_SNAKE__", snakeCase(words),
-		"__PROJECT_NAME_TITLE__", titleCase(words),
 		"__PROJECT_NAME__", projectName,
 	}
 }
@@ -113,14 +112,6 @@ func pascalCase(words []string) string {
 
 func snakeCase(words []string) string {
 	return strings.Join(words, "_")
-}
-
-func titleCase(words []string) string {
-	capitalized := make([]string, len(words))
-	for i, word := range words {
-		capitalized[i] = capitalizeWord(word)
-	}
-	return strings.Join(capitalized, " ")
 }
 
 func capitalizeWord(word string) string {

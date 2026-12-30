@@ -62,12 +62,12 @@ func TestProjectNamePlaceholders(t *testing.T) {
 		snake  string
 		title  string
 	}{
-		{name: "my_plugin", pascal: "MyPlugin", snake: "my_plugin", title: "My Plugin"},
-		{name: "MyPlugin", pascal: "MyPlugin", snake: "my_plugin", title: "My Plugin"},
-		{name: "myPlugin", pascal: "MyPlugin", snake: "my_plugin", title: "My Plugin"},
-		{name: "HTTPServer", pascal: "HttpServer", snake: "http_server", title: "Http Server"},
-		{name: "_private", pascal: "Private", snake: "private", title: "Private"},
-		{name: "plugin2", pascal: "Plugin2", snake: "plugin2", title: "Plugin2"},
+		{name: "my_plugin", pascal: "MyPlugin", snake: "my_plugin"},
+		{name: "MyPlugin", pascal: "MyPlugin", snake: "my_plugin"},
+		{name: "myPlugin", pascal: "MyPlugin", snake: "my_plugin"},
+		{name: "HTTPServer", pascal: "HttpServer", snake: "http_server"},
+		{name: "_private", pascal: "Private", snake: "private"},
+		{name: "plugin2", pascal: "Plugin2", snake: "plugin2"},
 	}
 
 	for _, test := range tests {
@@ -82,7 +82,6 @@ func TestProjectNamePlaceholders(t *testing.T) {
 				"__PROJECT_NAME__":        test.name,
 				"__PROJECT_NAME_PASCAL__": test.pascal,
 				"__PROJECT_NAME_SNAKE__":  test.snake,
-				"__PROJECT_NAME_TITLE__":  test.title,
 			}
 			for placeholder, expected := range want {
 				if values[placeholder] != expected {
@@ -134,7 +133,7 @@ func TestRunInitCreatesPluginProject(t *testing.T) {
 		t.Fatalf("runInit() error = %v", err)
 	}
 
-	projectDir := filepath.Join(parentDir, "MyPlugin.koplugin")
+	projectDir := filepath.Join(parentDir, "myplugin.koplugin")
 
 	for _, path := range []string{"kopdev.toml", ".gitignore", ".editorconfig", ".luacheckrc", "README.md", "src/main.lua", "src/_meta.lua"} {
 		if _, err := os.Stat(filepath.Join(projectDir, path)); err != nil {
@@ -156,7 +155,7 @@ func TestRunInitCreatesPluginProject(t *testing.T) {
 	}
 
 	metaLua := readProjectFile(t, filepath.Join(projectDir, "src", "_meta.lua"))
-	if !strings.Contains(metaLua, `fullname = _("My Plugin")`) {
+	if !strings.Contains(metaLua, `fullname = _("MyPlugin")`) {
 		t.Errorf("src/_meta.lua does not use the title-case project name")
 	}
 	if !strings.Contains(metaLua, `version = "0.1.0"`) {
@@ -169,7 +168,7 @@ func TestRunInitCreatesPluginProject(t *testing.T) {
 	}
 
 	readme := readProjectFile(t, filepath.Join(projectDir, "README.md"))
-	for _, want := range []string{"# My Plugin", "MyPlugin.koplugin"} {
+	for _, want := range []string{"# MyPlugin", "MyPlugin.koplugin"} {
 		if !strings.Contains(readme, want) {
 			t.Errorf("README.md does not contain %q", want)
 		}
@@ -188,7 +187,7 @@ func TestRunInitCreatesPatchProject(t *testing.T) {
 		t.Fatalf("runInit() error = %v", err)
 	}
 
-	projectDir := filepath.Join(parentDir, "MyPatch.patches")
+	projectDir := filepath.Join(parentDir, "mypatch.patches")
 	patchPath := filepath.Join(projectDir, "2-user-patch.lua")
 	if _, err := os.Stat(patchPath); err != nil {
 		t.Errorf("expected patch template file: %v", err)
@@ -200,7 +199,7 @@ func TestRunInitCreatesPatchProject(t *testing.T) {
 	assertNoPlaceholders(t, projectDir)
 
 	patch := readProjectFile(t, patchPath)
-	if !strings.Contains(patch, "My Patch") {
+	if !strings.Contains(patch, "MyPatch") {
 		t.Errorf("patch template does not contain the project name")
 	}
 	for _, want := range []string{"early_once", "before exit", "registerPatchPluginFunc"} {

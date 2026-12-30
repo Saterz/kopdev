@@ -22,7 +22,7 @@ function __PROJECT_NAME_PASCAL__:onDispatcherRegisterActions()
     -- Flags such as general, reader, filemanager, device and separator control
     -- where the action is made available; "none" is the usual category for plugins.
     Dispatcher:registerAction("__PROJECT_NAME_SNAKE___action",
-        { category = "none", event = "__PROJECT_NAME_PASCAL__", title = _("__PROJECT_NAME_TITLE__"), general = true, })
+        { category = "none", event = "__PROJECT_NAME_PASCAL__", title = _("__PROJECT_NAME__"), general = true, })
 end
 
 -- Called by PluginLoader when the plugin is instantiated.
@@ -35,12 +35,12 @@ end
 -- section; "more_tools" is the section used by optional tools.
 function __PROJECT_NAME_PASCAL__:addToMainMenu(menu_items)
     menu_items["__PROJECT_NAME_SNAKE__"] = {
-        text = _("__PROJECT_NAME_TITLE__"),
+        text = _("__PROJECT_NAME__"),
         sorting_hint = "more_tools",
         -- a callback when tapping
         callback = function()
             UIManager:show(InfoMessage:new {
-                text = _("Hello from __PROJECT_NAME_TITLE__"),
+                text = _("Hello from __PROJECT_NAME__"),
             })
         end,
     }
@@ -49,7 +49,7 @@ end
 -- Handler for the Dispatcher event registered above.
 function __PROJECT_NAME_PASCAL__:on__PROJECT_NAME_PASCAL__()
     local popup = InfoMessage:new {
-        text = _("__PROJECT_NAME_TITLE__"),
+        text = _("__PROJECT_NAME__"),
     }
     UIManager:show(popup)
 end
