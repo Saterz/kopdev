@@ -1,5 +1,5 @@
 --[[--
-__PROJECT_NAME__ — user patch for KOReader.
+KOReader.patches — user patch for KOReader.
 
 User patches are loaded from the "patches" directory inside the KOReader data
 directory. The leading digit before the first "-" selects when a patch runs:

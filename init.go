@@ -214,10 +214,10 @@ func runInit(args []string) error {
 
 	setUsage(
 		flags,
-		"kopdev init [options] <plugin-name> [plugin-directory]",
-		"Create a new KOReader plugin project.",
-		"\tplugin-name       Name of the plugin without the .koplugin suffix. Must be a valid Lua identifier.\n\tplugin-directory  Parent directory for the project. Defaults to \".\".",
-		"\tkopdev init my_awesome_plugin\n\tkopdev init --project plugin my_awesome_plugin ./plugins",
+		"kopdev init [options] [plugin-name]",
+		"Create a new KOReader plugin or patch project.",
+		"\tplugin-name       Name of the plugin without the .koplugin suffix. Required for the plugin template; must be a valid Lua identifier.",
+		"\tkopdev init my_awesome_plugin\n\tkopdev init --project patch",
 	)
 
 	project := flags.String("project", "plugin", "project template to use: plugin or patch")
@@ -237,21 +237,29 @@ func runInit(args []string) error {
 
 	positionalArgs := flags.Args()
 
-	if len(positionalArgs) < 1 || len(positionalArgs) > 2 {
-		return errors.New("usage: kopdev init [options] <plugin-name> [plugin-directory]")
+	var projectName, projectDirName string
+	switch *project {
+	case "plugin":
+		if len(positionalArgs) != 1 {
+			return errors.New("usage: kopdev init [options] <plugin-name>")
+		}
+
+		projectName = positionalArgs[0]
+		if err := validateProjectName(projectName); err != nil {
+			return err
+		}
+
+		projectDirName = strings.ToLower(projectName + dirSuffix)
+	case "patch":
+		if len(positionalArgs) != 0 {
+			return errors.New("usage: kopdev init --project patch")
+		}
+
+		projectName = "KOReader"
+		projectDirName = projectName + dirSuffix
 	}
 
-	projectName := positionalArgs[0]
-
-	if err := validateProjectName(projectName); err != nil {
-		return err
-	}
-
-	projectDir := "."
-	if len(positionalArgs) == 2 {
-		projectDir = positionalArgs[1]
-	}
-	projectDir = filepath.Join(projectDir, strings.ToLower(projectName+dirSuffix))
+	projectDir := filepath.Join(".", projectDirName)
 
 	templateRoot, err := fs.Sub(templateFiles, "templates/"+*project)
 	if err != nil {
@@ -262,6 +270,10 @@ func runInit(args []string) error {
 		return err
 	}
 
-	fmt.Printf("Created %s %q in %s\n", *project, projectName, projectDir)
+	if *project == "plugin" {
+		fmt.Printf("Created plugin %q in %s\n", projectName, projectDir)
+	} else {
+		fmt.Printf("Created patch in %s\n", projectDir)
+	}
 	return nil
 }

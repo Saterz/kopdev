@@ -129,7 +129,9 @@ func TestRunInitCreatesPluginProject(t *testing.T) {
 	requireGit(t)
 
 	parentDir := t.TempDir()
-	if err := runInit([]string{"MyPlugin", parentDir}); err != nil {
+	t.Chdir(parentDir)
+
+	if err := runInit([]string{"MyPlugin"}); err != nil {
 		t.Fatalf("runInit() error = %v", err)
 	}
 
@@ -183,11 +185,13 @@ func TestRunInitCreatesPatchProject(t *testing.T) {
 	requireGit(t)
 
 	parentDir := t.TempDir()
-	if err := runInit([]string{"--project", "patch", "MyPatch", parentDir}); err != nil {
+	t.Chdir(parentDir)
+
+	if err := runInit([]string{"--project", "patch"}); err != nil {
 		t.Fatalf("runInit() error = %v", err)
 	}
 
-	projectDir := filepath.Join(parentDir, "mypatch.patches")
+	projectDir := filepath.Join(parentDir, "KOReader.patches")
 	patchPath := filepath.Join(projectDir, "2-user-patch.lua")
 	if _, err := os.Stat(patchPath); err != nil {
 		t.Errorf("expected patch template file: %v", err)
@@ -199,8 +203,8 @@ func TestRunInitCreatesPatchProject(t *testing.T) {
 	assertNoPlaceholders(t, projectDir)
 
 	patch := readProjectFile(t, patchPath)
-	if !strings.Contains(patch, "MyPatch") {
-		t.Errorf("patch template does not contain the project name")
+	if !strings.Contains(patch, "KOReader.patches") {
+		t.Errorf("patch template does not mention the project directory")
 	}
 	for _, want := range []string{"early_once", "before exit", "registerPatchPluginFunc"} {
 		if !strings.Contains(patch, want) {
@@ -211,6 +215,8 @@ func TestRunInitCreatesPatchProject(t *testing.T) {
 
 func TestRunInitRefusesNonEmptyProjectDirectory(t *testing.T) {
 	parentDir := t.TempDir()
+	t.Chdir(parentDir)
+
 	projectDir := filepath.Join(parentDir, "my_plugin.koplugin")
 	if err := os.MkdirAll(projectDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -221,7 +227,7 @@ func TestRunInitRefusesNonEmptyProjectDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := runInit([]string{"my_plugin", parentDir})
+	err := runInit([]string{"my_plugin"})
 	if err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("runInit() error = %v, want an error mentioning --force", err)
 	}
@@ -238,6 +244,8 @@ func TestRunInitForceOverwritesExistingProject(t *testing.T) {
 	requireGit(t)
 
 	parentDir := t.TempDir()
+	t.Chdir(parentDir)
+
 	projectDir := filepath.Join(parentDir, "my_plugin.koplugin")
 	if err := os.MkdirAll(filepath.Join(projectDir, "src"), 0o755); err != nil {
 		t.Fatal(err)
@@ -248,7 +256,7 @@ func TestRunInitForceOverwritesExistingProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := runInit([]string{"--force", "my_plugin", parentDir}); err != nil {
+	if err := runInit([]string{"--force", "my_plugin"}); err != nil {
 		t.Fatalf("runInit() error = %v", err)
 	}
 
@@ -262,12 +270,14 @@ func TestRunInitAllowsExistingEmptyProjectDirectory(t *testing.T) {
 	requireGit(t)
 
 	parentDir := t.TempDir()
+	t.Chdir(parentDir)
+
 	projectDir := filepath.Join(parentDir, "my_plugin.koplugin")
 	if err := os.MkdirAll(projectDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := runInit([]string{"my_plugin", parentDir}); err != nil {
+	if err := runInit([]string{"my_plugin"}); err != nil {
 		t.Fatalf("runInit() error = %v", err)
 	}
 
@@ -278,11 +288,13 @@ func TestRunInitAllowsExistingEmptyProjectDirectory(t *testing.T) {
 
 func TestRunInitCleansUpOnGitFailure(t *testing.T) {
 	parentDir := t.TempDir()
+	t.Chdir(parentDir)
+
 	projectDir := filepath.Join(parentDir, "my_plugin.koplugin")
 
 	t.Setenv("PATH", "")
 
-	if err := runInit([]string{"my_plugin", parentDir}); err == nil {
+	if err := runInit([]string{"my_plugin"}); err == nil {
 		t.Fatal("runInit() error = nil, want an error when git is unavailable")
 	}
 
@@ -292,7 +304,7 @@ func TestRunInitCleansUpOnGitFailure(t *testing.T) {
 }
 
 func TestRunInitRejectsUnknownTemplate(t *testing.T) {
-	err := runInit([]string{"--project", "unknown", "my_plugin", t.TempDir()})
+	err := runInit([]string{"--project", "unknown", "my_plugin"})
 	if err == nil || !strings.Contains(err.Error(), "unknown template") {
 		t.Fatalf("runInit() error = %v, want an unknown template error", err)
 	}
@@ -301,7 +313,8 @@ func TestRunInitRejectsUnknownTemplate(t *testing.T) {
 func TestRunInitArgumentErrors(t *testing.T) {
 	tests := [][]string{
 		{},
-		{"one", "two", "three"},
+		{"one", "two"},
+		{"--project", "patch", "extra"},
 	}
 
 	for _, args := range tests {
