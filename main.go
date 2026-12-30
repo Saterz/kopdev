@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"strings"
 )
@@ -53,10 +52,6 @@ func validatePluginName(pluginName string) error {
 	}
 
 	return nil
-}
-
-func isSymlink(entry fs.DirEntry) bool {
-	return entry.Type()&os.ModeSymlink != 0
 }
 
 func main() {

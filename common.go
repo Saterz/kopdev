@@ -56,6 +56,10 @@ func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'"'"'`) + "'"
 }
 
+func isSymlink(entry fs.DirEntry) bool {
+	return entry.Type()&os.ModeSymlink != 0
+}
+
 func matchesExclude(path string, exclude []string) (bool, error) {
 	path = filepath.Clean(path)
 	fileName := filepath.Base(path)
