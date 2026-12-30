@@ -2,6 +2,16 @@
 
 A utility CLI tool for developing KOReader plugins.
 
+## Installation
+
+Install the plugin with `go install`:
+
+```sh
+go install github.com/Saterz/kopdev@latest
+```
+
+Make sure `$(go env GOPATH)/bin` is in your `PATH` so the `kopdev` command is available.
+
 ## Usage
 
 *TBD* - This plugin is still in its early state and a lot of things must be fixed/improve/added before its first initial release. Major (and potentially breaking) changes can be made without warning between commits. **Use at your own risk!!!!**
